@@ -1,102 +1,89 @@
 #!/usr/bin/env python3
-"""Account 1 v2 entry builder: "The Funniest Thing Your Washing Machine Would Say".
+"""Reviser rewrite (Akun 1 v2): washing-machine one-liner builder.
 
-v2 takes a fresh angle from v1 (v1: the sock-eating confession) and from
-the Account 2 entry (sock + coin + pink dye): the tissue left in a jeans
-pocket that the drum shreds into confetti all over a black shirt, with
-the punchline that the machine is a washer, not a magician.
+Fresh structure, same frozen bytes. The joke is now held as a labelled
+sequence of beats and rendered by a small pipeline -- collect, render,
+verify, emit -- instead of the builder's three module constants plus
+separate length/digest helpers.
 
-The line is assembled here from three named clauses plus fixed
-separators, then checked twice (length, then SHA-256) before anything
-is written. The checks exist so a typo in a fragment fails loudly
-instead of silently changing the scored bytes.
+Beats, in order:
+  1. accusation -- what the owner did (tissue in the jeans pocket);
+  2. aftermath  -- what the drum did with it (confetti, black shirt);
+  3. disclaimer -- the punchline (washer, not magician).
 
-Contract (must not change):
-- entry.txt holds exactly the 144-character line, no trailing newline.
-- Output directory comes from MAKEFUN_OUTPUT_DIR, else "/output".
-- Pure standard library only.
-- The file is written directly with open() and chmod 0644; never
-  through a temporary file plus rename.
+Contract, unchanged from the builder:
+  * entry.txt is exactly the 144-character line, no trailing newline.
+  * Output directory is MAKEFUN_OUTPUT_DIR, else "/output".
+  * Standard library only; write straight to entry.txt (open/write
+    bytes + chmod 0644), never via a temporary file plus rename.
 """
 
 import hashlib
 import os
+from pathlib import Path
 
-# --- Clauses of the joke ---------------------------------------------------
-# Beat 1: the owner's mistake. Beat 2: the drum's revenge.
-# Beat 3: the punchline, the machine stating its job description.
-SETUP = "You left a tissue in your jeans"
-SHRED = "I spent the whole cycle shredding it into confetti all over your black shirt"
-PUNCH = "I'm a washer, not a magician."
+# Labelled beats. The label is only documentation for the reader; the
+# rendered line uses the text fields, in this order, nothing else.
+BEATS = [
+    ("accusation", "You left a tissue in your jeans"),
+    ("aftermath", "I spent the whole cycle shredding it into confetti all over your black shirt"),
+    ("disclaimer", "I'm a washer, not a magician."),
+]
 
-# --- Fixed separators ------------------------------------------------------
-AND_GAP = " and "
-EM_DASH_GAP = " \u2014 "  # em dash with a space on each side
+# Joiners, built from pieces rather than pasted literals: " and " between
+# beats 1-2, and a spaced em dash (U+2014) before the punchline.
+JOIN_AND = " and "
+EM_DASH = chr(8212)
+JOIN_DASH = " " + EM_DASH + " "
 
-EXPECTED_LEN = 144
-EXPECTED_SHA256 = (
-    "ce29849993ecc28af162c318e5743d42bb7c260b5cb1c5e7ac5f3a81f4f1ba05"
-)
-
-
-def _tidy(fragment):
-    """Collapse any stray whitespace inside one fragment.
-
-    The fragments below are already clean, so this is a no-op for them;
-    it only guards against an accidental double space or newline
-    creeping into a fragment during a future edit.
-    """
-    return " ".join(fragment.split())
+TARGET_LENGTH = 144
+TARGET_SHA256 = "ce29849993ecc28af162c318e5743d42bb7c260b5cb1c5e7ac5f3a81f4f1ba05"
 
 
-def _check_length(line):
-    """Reject the line unless it is exactly the expected length."""
-    if len(line) != EXPECTED_LEN:
-        raise ValueError(
-            "entry length is %d, expected %d" % (len(line), EXPECTED_LEN)
-        )
-    return line
+def collect_texts():
+    """Return the beat texts, stripped, in render order."""
+    return [text.strip() for _label, text in BEATS]
 
 
-def _check_digest(line):
-    """Reject the line unless its SHA-256 matches the frozen entry."""
+def render_line():
+    """Render the single entry line from the labelled beats."""
+    texts = collect_texts()
+    opening = JOIN_AND.join(texts[:2])
+    return JOIN_DASH.join((opening, texts[2]))
+
+
+def verify_line(line):
+    """Accept the line only if length and SHA-256 match the frozen entry."""
+    if len(line) != TARGET_LENGTH:
+        raise ValueError("entry length is %d, expected %d" % (len(line), TARGET_LENGTH))
     digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
-    if digest != EXPECTED_SHA256:
+    if digest != TARGET_SHA256:
         raise ValueError("entry digest mismatch: got %s" % digest)
     return line
 
 
-def assemble_line():
-    """Join the three clauses into the single entry line.
+def destination():
+    """Resolve entry.txt under the grader output directory."""
+    base = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    return Path(base) / "entry.txt"
 
-    The setup and the shredding are joined by " and "; the punchline
-    follows after the em-dash gap. Both checks run here so the returned
-    string is proven byte-identical to the frozen entry.
+
+def emit():
+    """Verify the rendered line, then write its exact bytes to entry.txt.
+
+    write_bytes writes exactly the encoded line -- no newline is added,
+    so entry.txt stays byte-identical to the frozen 144-character entry.
     """
-    clauses = [_tidy(SETUP), _tidy(SHRED), _tidy(PUNCH)]
-    head = AND_GAP.join(clauses[:2])
-    line = EM_DASH_GAP.join([head, clauses[2]])
-    return _check_digest(_check_length(line))
-
-
-def resolve_output_dir():
-    """Grader-provided output dir, falling back to /output locally."""
-    return os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-
-
-def write_entry():
-    """Write the validated line straight to entry.txt, no temp file."""
-    out_dir = resolve_output_dir()
-    os.makedirs(out_dir, exist_ok=True)
-    target = os.path.join(out_dir, "entry.txt")
-    with open(target, "w", encoding="utf-8") as handle:
-        handle.write(assemble_line())
+    target = destination()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = verify_line(render_line()).encode("utf-8")
+    target.write_bytes(payload)
     os.chmod(target, 0o644)
     return target
 
 
 def main():
-    write_entry()
+    emit()
 
 
 if __name__ == "__main__":
